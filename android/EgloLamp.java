@@ -177,6 +177,7 @@ final class EgloLamp {
             final byte[] v = c.getValue() == null ? new byte[0] : c.getValue().clone();
             h.post(() -> {
                 if (g != gatt || !asking || v.length < 17) return;
+                if (v[0] != (byte) 0x80) return;   // an empty acknowledgement (0x0B) comes before the state (0x80)
                 byte[] b = new byte[16];
                 System.arraycopy(v, 1, b, 0, 16);
                 b = aes(key, b, Cipher.DECRYPT_MODE);

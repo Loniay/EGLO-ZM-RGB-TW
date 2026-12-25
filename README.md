@@ -94,6 +94,7 @@ Written with the help of Claude (Anthropic). Not affiliated with EGLO or AwoX.
 - `EgloLamp.exe on` was accepted by the bulb, which was already on. The first attempt failed while connecting and the automatic retry worked.
 - `level`, `white`, `color` and a 15-second fade were each confirmed by the bulb's advertising data.
 - An earlier version of the same Windows code switched the bulb off and on again, confirmed by the state in its advertising data.
+- The state is read from the message of type `80` only; an earlier version of the Android class also accepted the acknowledgement sent just before it, and could read "off" by mistake.
 - On the TV, on/off/toggle was used with the remote control, and the state was read back from the bulb.
 
 ---

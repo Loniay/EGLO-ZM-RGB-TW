@@ -43,7 +43,9 @@ Leave about 350 ms between two messages.
 
 ## State answer (notification on `1911`)
 
-Skip the first byte, decrypt the next 16. Bytes 0-1 are the mesh id (little-endian). Bit 0 of byte 12 is on/off; the other bits are modes, so test `& 1`, not `== 1`.
+The first byte is the message type. An acknowledgement of type `0B`, full of zeros, arrives **before** the state, which has type `80`: ignore everything else, or you will read "off" while the bulb is on.
+
+Decrypt the 16 bytes after the type. Bytes 0-1 are the mesh id (little-endian). Bit 0 of byte 12 is on/off; the other bits are modes, so test `& 1`, not `== 1`. Byte 13 is the brightness and bytes 14-15 the white in mireds (little-endian).
 
 ## Advertising: the state is visible without connecting
 
