@@ -1,6 +1,10 @@
 // Control an EGLO connect.z / AwoX "ZM" bulb over Bluetooth LE from Windows. MIT license, see LICENSE.
 //   EgloLamp scan            list nearby AwoX lamps (no login needed)
-//   EgloLamp on|off [file]   file = lamp.txt: MAC, mesh id, mesh name, mesh code (one per line)
+//   EgloLamp on | off
+//   EgloLamp level 1-100 [seconds]          brightness, optionally as a slow fade
+//   EgloLamp white 0-100                    0 = cold, 100 = warm
+//   EgloLamp color hue(0-360) sat(0-100)
+// Your lamp is described in lamp.txt (current folder): MAC, mesh id, mesh name, mesh code, one per line.
 using System; using System.Collections.Generic; using System.IO; using System.Linq; using System.Security.Cryptography; using System.Text; using System.Threading;
 using Windows.Devices.Bluetooth; using Windows.Devices.Bluetooth.Advertisement; using Windows.Devices.Bluetooth.GenericAttributeProfile;
 using Windows.Foundation; using Windows.Storage.Streams;
@@ -25,8 +29,9 @@ public static class EgloLamp {
     foreach (var b in data) { c ^= b; for (int i = 0; i < 8; i++) c = (c & 1) != 0 ? (c >> 1) ^ 0x6C : c >> 1; }
     return (byte)c;
   }
-  static byte[] PowerPacket(byte[] sessionKey, int meshId, bool on) {
-    var body = new byte[] { 6, (byte)(meshId >> 8), (byte)meshId, 1, 6, 0, (byte)(on ? 1 : 0) };
+  // content = cluster (2 bytes, little-endian), command, parameters: these are Zigbee cluster commands
+  static byte[] Packet(byte[] sessionKey, int meshId, byte[] content) {
+    var body = new byte[] { (byte)(content.Length + 3), (byte)(meshId >> 8), (byte)meshId, 1 }.Concat(content).ToArray();
     return new byte[] { 0 }.Concat(Encrypt(sessionKey, new[] { Crc8(body) }.Concat(body).ToArray())).ToArray();
   }
 
@@ -42,7 +47,7 @@ public static class EgloLamp {
     if (s != GattCommunicationStatus.Success) throw new Exception("write: " + s);
   }
 
-  static bool Power(ulong mac, int meshId, byte[] nameXorCode, bool on) {
+  static bool Send(ulong mac, int meshId, byte[] nameXorCode, byte[] content) {
     using (var dev = Wait(BluetoothLEDevice.FromBluetoothAddressAsync(mac), 10)) {
       if (dev == null) throw new Exception("lamp not found");
       var svc = Wait(dev.GetGattServicesAsync(BluetoothCacheMode.Uncached), 20).Services.First(s => s.Uuid.ToString().EndsWith("0d1910"));
@@ -58,7 +63,7 @@ public static class EgloLamp {
           if (reply.Length < 9 || reply[0] != 0x0D) { Console.WriteLine("login refused, trying again"); continue; }
           var key = Encrypt(nameXorCode, random.Concat(reply.Skip(1).Take(8)).ToArray());
           Thread.Sleep(350);
-          Write(C("1912"), PowerPacket(key, meshId, on));
+          Write(C("1912"), Packet(key, meshId, content));
           Thread.Sleep(300);
           return true;
         }
@@ -74,7 +79,7 @@ public static class EgloLamp {
       if (!string.IsNullOrEmpty(e.Advertisement.LocalName)) names[e.BluetoothAddress] = e.Advertisement.LocalName;
       foreach (var m in e.Advertisement.ManufacturerData) if (m.CompanyId == 0x0160) {
         var b = new byte[m.Data.Length]; DataReader.FromBuffer(m.Data).ReadBytes(b);
-        if (!data.ContainsKey(e.BluetoothAddress) || b.Length > data[e.BluetoothAddress].Length) data[e.BluetoothAddress] = b;
+        if (!data.ContainsKey(e.BluetoothAddress) || b.Length >= data[e.BluetoothAddress].Length) data[e.BluetoothAddress] = b;
       } } };
     w.Start(); Thread.Sleep(seconds * 1000); w.Stop();
     lock (names) {
@@ -82,20 +87,36 @@ public static class EgloLamp {
       foreach (var d in data) {
         string n; names.TryGetValue(d.Key, out n); var b = d.Value;
         var mac = string.Join(":", Enumerable.Range(0, 6).Select(i => ((d.Key >> (40 - 8 * i)) & 0xFF).ToString("X2")));
-        Console.WriteLine(mac + "  mesh name: " + n + (b.Length > 11 ? "  mesh id: " + (b[9] | b[10] << 8) + "  " + ((b[11] & 1) != 0 ? "on" : "off") : ""));
+        Console.WriteLine(mac + "  mesh name: " + n + (b.Length > 11 ? "  mesh id: " + (b[9] | b[10] << 8) + "  " + ((b[11] & 1) != 0 ? "on" : "off") : "")
+          + (b.Length > 14 ? "  level: " + b[12] + "/254  raw: " + BitConverter.ToString(b, 11) : ""));
       }
     }
   }
 
   public static int Main(string[] a) {
     var cmd = a.Length > 0 ? a[0] : "";
-    if (cmd == "scan") { Scan(12); return 0; }
-    if (cmd != "on" && cmd != "off") { Console.WriteLine("usage: EgloLamp scan | on | off [lamp.txt]"); return 2; }
-    var l = File.ReadAllLines(a.Length > 1 ? a[1] : "lamp.txt").Select(x => x.Trim()).ToArray();
+    if (cmd == "scan") { Scan(a.Length > 1 ? int.Parse(a[1]) : 8); return 0; }
+    byte[] content;
+    try {
+      Func<int, int> N = i => int.Parse(a[i]);
+      switch (cmd) {
+        case "on": case "off": content = new byte[] { 6, 0, (byte)(cmd == "on" ? 1 : 0) }; break;
+        case "level":
+          int v = Math.Max(3, N(1) * 254 / 100), t = a.Length > 2 ? N(2) * 10 : 2;
+          content = new byte[] { 8, 0, 4, (byte)v, (byte)t, (byte)(t >> 8), 0, 0, 0 }; break;
+        case "white":
+          int m = 153 + 301 * N(1) / 100;
+          content = new byte[] { 0, 3, 10, (byte)m, (byte)(m >> 8), 2, 0 }; break;
+        case "color": content = new byte[] { 0, 3, 6, (byte)(N(1) * 254 / 360), (byte)(N(2) * 254 / 100), 2, 0 }; break;
+        default: throw new FormatException();
+      }
+    } catch (Exception) { Console.WriteLine("usage: EgloLamp scan | on | off | level 1-100 [seconds] | white 0-100 | color 0-360 0-100"); return 2; }
+    if (!File.Exists("lamp.txt")) { Console.WriteLine("lamp.txt not found in the current folder: see lamp.example.txt"); return 2; }
+    var l = File.ReadAllLines("lamp.txt").Select(x => x.Trim()).ToArray();
     var name = Pad(Encoding.UTF8.GetBytes(l[2])); var code = Pad(Encoding.UTF8.GetBytes(l[3]));
     var mix = name.Zip(code, (x, y) => (byte)(x ^ y)).ToArray();
     for (int attempt = 1; attempt <= 3; attempt++) {
-      try { if (Power(Convert.ToUInt64(l[0].Replace(":", ""), 16), int.Parse(l[1]), mix, cmd == "on")) { Console.WriteLine("ok: " + cmd); return 0; } }
+      try { if (Send(Convert.ToUInt64(l[0].Replace(":", ""), 16), int.Parse(l[1]), mix, content)) { Console.WriteLine("ok: " + cmd); return 0; } }
       catch (Exception e) { Console.WriteLine("attempt " + attempt + ": " + e.GetBaseException().Message); }
       Thread.Sleep(1500);
     }

@@ -30,7 +30,14 @@ All UUIDs are `00010203-0405-0607-0809-0a0b0c0dXXXX`.
 |---|---|---|
 | On | `00` | mesh id **big-endian**, `01 06 00 01` |
 | Off | `00` | mesh id **big-endian**, `01 06 00 00` |
+| Brightness | `00` | mesh id **big-endian**, `01 08 00 04`, level `01`-`FE`, time (2 bytes), `00 00 00` |
+| White | `00` | mesh id **big-endian**, `01 00 03 0A`, mireds (2 bytes, 153 cold to 454 warm), time (2 bytes) |
+| Colour | `00` | mesh id **big-endian**, `01 00 03 06`, hue `00`-`FE`, saturation `00`-`FE`, time (2 bytes) |
 | Ask the state | `02` | `0A`, mesh id **little-endian** |
+
+After the mesh id and `01`, these are plain Zigbee cluster commands: cluster (`0006` on/off, `0008` level, `0300` colour), command, parameters. Times are in tenths of a second and all two-byte values are little-endian. The brightness command also switches the bulb on.
+
+The bulb does the fade by itself, so you can disconnect meanwhile. A fade to level 0 stops at 1 and the bulb stays on: send "off" afterwards.
 
 Leave about 350 ms between two messages.
 
@@ -47,6 +54,9 @@ Manufacturer data, company id `0x0160`. Observed on this bulb only, offsets afte
 | 0-1 | `96 20`, product |
 | 2-5 | last four bytes of the MAC, reversed |
 | 9-10 | mesh id, little-endian (`00 00` after a reset) |
-| 11 | `01` on, `00` off |
+| 11 | bit 0: on/off, bit 1: colour mode (`00` off, `01` white, `03` colour) |
+| 12 | brightness, `01`-`FE` |
+| 13-14 | white in mireds, little-endian (`FF FF` in colour mode) |
+| 15-16 | hue and saturation (`FF FF` in white mode) |
 
 The advertised device name is the mesh name, or `unpaired` after a reset.
