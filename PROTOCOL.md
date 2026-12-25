@@ -1,0 +1,52 @@
+# Protocol notes (EGLO_ZM_RGB_TW, firmware 3.0.1_1593)
+
+All UUIDs are `00010203-0405-0607-0809-0a0b0c0dXXXX`.
+
+| XXXX | Use |
+|---|---|
+| `1910` | service |
+| `1911` | status (notifications; there is no `0x2902` descriptor) |
+| `1912` | commands |
+| `1914` | login |
+
+`E(key, block)` is AES-128-ECB with the key, the input **and** the output byte-reversed. Everything is padded with zeros to 16 bytes.
+
+## Login
+
+1. `mix = meshName XOR meshCode` (each padded to 16 bytes).
+2. Write to `1914`: `0C`, 8 random bytes `R1`, then the first 8 bytes of `E(R1, mix)`.
+3. Write `01` to `1911`, wait about 200 ms, read `1914`.
+4. `0D` + 8 bytes `R2` means accepted. `0E` means refused: try again, the bulb may refuse every other login.
+5. `sessionKey = E(mix, R1 + R2)`.
+
+## Messages (write to `1912`, 17 bytes)
+
+`type`, then `E(sessionKey, crc + length + content + zeros)`.
+
+- `length` is the number of content bytes.
+- `crc` is a reflected CRC-8, polynomial `0x6C`, initial value 0, over `length + content`.
+
+| Message | type | content |
+|---|---|---|
+| On | `00` | mesh id **big-endian**, `01 06 00 01` |
+| Off | `00` | mesh id **big-endian**, `01 06 00 00` |
+| Ask the state | `02` | `0A`, mesh id **little-endian** |
+
+Leave about 350 ms between two messages.
+
+## State answer (notification on `1911`)
+
+Skip the first byte, decrypt the next 16. Bytes 0-1 are the mesh id (little-endian). Bit 0 of byte 12 is on/off; the other bits are modes, so test `& 1`, not `== 1`.
+
+## Advertising: the state is visible without connecting
+
+Manufacturer data, company id `0x0160`. Observed on this bulb only, offsets after the company id:
+
+| Offset | Content |
+|---|---|
+| 0-1 | `96 20`, product |
+| 2-5 | last four bytes of the MAC, reversed |
+| 9-10 | mesh id, little-endian (`00 00` after a reset) |
+| 11 | `01` on, `00` off |
+
+The advertised device name is the mesh name, or `unpaired` after a reset.

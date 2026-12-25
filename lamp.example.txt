@@ -1,0 +1,4 @@
+AA:BB:CC:DD:EE:FF
+1234
+AbCdEfGh
+your-mesh-code
